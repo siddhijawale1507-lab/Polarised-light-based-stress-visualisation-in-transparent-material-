@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<meta name="theme-color" content="#101a31">
+<title>Photoelasticity 3D Simulation</title>
+<style>
+:root{--bg:#0b1224;--panel:#151f38;--line:#2a3b60;--text:#edf4ff;--muted:#a9b9d4;--cyan:#54d8ff;--gold:#ffc96b}
+*{box-sizing:border-box}body{margin:0;background:linear-gradient(160deg,#101b35,#080e1c 70%);color:var(--text);font-family:system-ui,-apple-system,Segoe UI,sans-serif}
+header{padding:20px 16px 12px;text-align:center}h1{font-size:21px;line-height:1.2;margin:0 0 7px}header p{font-size:12px;color:var(--muted);margin:0}
+main{max-width:850px;margin:auto;padding:10px 12px 28px}.stage{background:radial-gradient(ellipse at 50% 40%,#23365c,#101a31 65%,#0b1224);border:1px solid var(--line);border-radius:18px;overflow:hidden;position:relative;box-shadow:0 14px 40px #0006}
+canvas{display:block;width:100%;height:auto;touch-action:pan-y}.tag{position:absolute;top:10px;left:10px;background:#071225cc;border:1px solid #456080;border-radius:20px;padding:6px 10px;font-size:11px;color:#cceeff}
+.controls,.info{background:#131e36;border:1px solid var(--line);border-radius:16px;padding:15px;margin-top:12px}
+.row{display:flex;justify-content:space-between;align-items:center;gap:10px}.value{font-weight:750;color:var(--gold);font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:#57d8ff;margin:14px 0}
+button,select{background:#213253;border:1px solid #405b85;color:var(--text);padding:10px 12px;border-radius:11px;font-weight:650;font-size:13px}
+button.primary{background:linear-gradient(120deg,#087da8,#2566a9);border:0}
+.buttons{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.options{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
+label{font-size:12px;color:var(--muted)}select{width:100%;margin-top:5px}
+h2{font-size:15px;margin:0 0 8px}.info p{font-size:13px;line-height:1.55;color:#c4d2e8;margin:6px 0}
+.legend{display:flex;gap:7px;flex-wrap:wrap;margin-top:10px}.chip{font-size:11px;border:1px solid #3b5075;border-radius:20px;padding:5px 8px;color:#c9d8ef}
+.note{font-size:11px!important;color:#9eb0cc!important}
+@media(min-width:650px){h1{font-size:26px}.controls{padding:18px}}
+</style>
+</head>
+<body>
+<header>
+<h1>Polarized-Light-Based Stress Visualization</h1>
+<p>Interactive 3D-style photoelasticity demonstration · Engineering Physics C-14</p>
+</header>
+<main>
+<div class="stage">
+<div class="tag" id="stageTag">STAGE 1 · NO LOAD</div>
+<canvas id="scene" width="900" height="560" aria-label="Animated photoelasticity experiment"></canvas>
+</div>
+<section class="controls">
+<div class="row"><strong>Applied force</strong><span class="value" id="forceValue">0 N</span></div>
+<input id="force" type="range" min="0" max="100" step="5" value="0">
+<div class="row"><span style="font-size:11px;color:#9eb0cc">No load</span><span style="font-size:11px;color:#9eb0cc">Higher illustrative load</span></div>
+<div class="buttons">
+<button class="primary" id="play">▶ Play animation</button>
+<button id="reset">↺ Reset</button>
+<button id="rays">Hide light rays</button>
+</div>
+<div class="options">
+<label>Specimen shape<select id="shape"><option value="hole">Plate with circular hole</option><option value="solid">Solid rectangular plate</option></select></label>
+<label>View mode<select id="view"><option value="fringes">Stress fringe view</option><option value="setup">Experiment setup</option></select></label>
+</div>
+</section>
+<section class="info">
+<h2 id="explainTitle">What is happening?</h2>
+<p id="explain">No external load is applied. The transparent specimen is placed between crossed polarizers. In an ideal, initially unstressed and optically uniform specimen, the field is mostly dark.</p>
+<div class="legend"><span class="chip">LED light source</span><span class="chip">Polarizer · 0°</span><span class="chip">Analyzer · 90°</span><span class="chip">Photoelastic specimen</span></div>
+<p class="note">Educational illustration only. Force values and fringe colours are illustrative; this is not a calibrated stress analysis or a substitute for laboratory measurements.</p>
+</section>
+</main>
+<script>
+const c=document.getElementById('scene'),ctx=c.getContext('2d');
+const force=document.getElementById('force'),fv=document.getElementById('forceValue'),tag=document.getElementById('stageTag');
+const title=document.getElementById('explainTitle'),explain=document.getElementById('explain');
+const play=document.getElementById('play'),raysBtn=document.getElementById('rays');
+let running=false,showRays=true,phase=0,last=0;
+const W=900,H=560;
+function poly(points,fill,stroke='#8ca9d0',lw=2){ctx.beginPath();points.forEach((p,i)=>i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));ctx.closePath();ctx.fillStyle=fill;ctx.fill();ctx.strokeStyle=stroke;ctx.lineWidth=lw;ctx.stroke()}
+function line(x1,y1,x2,y2,color,width=2,dash=[]){ctx.beginPath();ctx.setLineDash(dash);ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.strokeStyle=color;ctx.lineWidth=width;ctx.stroke();ctx.setLineDash([])}
+function text(t,x,y,size=17,color='#eaf4ff',align='center'){ctx.fillStyle=color;ctx.font=`600 ${size}px system-ui`;ctx.textAlign=align;ctx.fillText(t,x,y)}
+function rounded(x,y,w,h,r,fill,stroke){ctx.beginPath();ctx.roundRect(x,y,w,h,r);ctx.fillStyle=fill;ctx.fill();if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=2;ctx.stroke()}}
+function draw(){
+ const f=+force.value/100, t=phase;
+ ctx.clearRect(0,0,W,H);
+ // subtle floor grid
+ for(let x=0;x<W;x+=45)line(x,470,x,545,'#203252',1);
+ for(let y=475;y<560;y+=20)line(0,y,W,y,'#203252',1);
+ // components positions
+ const ledX=75, polX=250, plateX=470, anaX=690, camX=825;
+ // light rays behind components
+ if(showRays){
+   for(let k=0;k<7;k++){
+     const yy=230+k*18;
+     const pulse=(Math.sin(t*2+k*.65)+1)/2;
+     line(ledX+34,yy,anaX-22,yy,`rgba(93,218,255,${.12+.45*pulse})`,2);
+     ctx.beginPath();ctx.arc(ledX+40+((t*70+k*60)%500),yy,3,0,Math.PI*2);ctx.fillStyle='#a9f3ff';ctx.fill();
+   }
+ }
+ // LED body
+ rounded(24,205,90,130,14,'#d5e5f3','#6b8aa9');
+ rounded(34,217,70,106,9,'#f8fcff','#8ab5d4');
+ for(let i=0;i<5;i++){ctx.beginPath();ctx.arc(49+(i%2)*35,235+Math.floor(i/2)*30,5,0,Math.PI*2);ctx.fillStyle='#ffeaa6';ctx.fill()}
+ text('WHITE LED',69,365,14,'#d6e9ff');
+ // polarizer panel
+ function filter(x,label,angle){
+   ctx.save();ctx.translate(x,270);ctx.transform(1,0,-.12,1,0,0);
+   rounded(-13,-112,26,224,5,'rgba(87,190,255,.25)','#8ddfff');
+   ctx.restore();
+   line(x-18,270,x+18,270,'#b8efff',3);
+   if(angle===0){line(x,250,x,290,'#e7fbff',3)}else{line(x-15,270,x+15,270,'#e7fbff',3)}
+   text(label,x,405,14,'#d6e9ff');
+   text(angle===0?'0°':'90°',x,425,12,'#8edfff');
+ }
+ filter(polX,'POLARIZER',0);filter(anaX,'ANALYZER',90);
+ // specimen plate 3D slab
+ const x=plateX-78,y=177,w=156,h=188,depth=20;
+ poly([[x,y],[x+depth,y-17],[x+w+depth,y-17],[x+w,y]],'rgba(126,220,255,.28)','#8fe5ff',2);
+ poly([[x+w,y],[x+w+depth,y-17],[x+w+depth,y+h-17],[x+w,y+h]],'rgba(45,115,166,.42)','#72c8ee',2);
+ rounded(x,y,w,h,9,'rgba(119,205,238,.20)','#a1e8ff');
+ // colourful fringe field, intensity grows with load
+ ctx.save();ctx.beginPath();ctx.roundRect(x+5,y+5,w-10,h-10,7);ctx.clip();
+ const strength=f;
+ if(strength>0){
+   const cx=x+w/2,cy=y+h/2;
+   for(let i=0;i<13;i++){
+     const r=12+i*8;
+     ctx.beginPath();ctx.ellipse(cx,cy,r*0.76,r,0,0,Math.PI*2);
+     ctx.strokeStyle=`hsla(${(i*31+t*12)%360},100%,65%,${.12+strength*.48})`;
+     ctx.lineWidth=3+strength*2;ctx.stroke();
+   }
+   // stress concentration lobes around hole
+   if(document.getElementById('shape').value==='hole'){
+     for(let i=0;i<8;i++){
+       ctx.beginPath();ctx.ellipse(cx,cy,35+i*9,55+i*10,0,0,Math.PI*2);
+       ctx.strokeStyle=`hsla(${(i*44+205)%360},100%,68%,${.18+strength*.48})`;ctx.lineWidth=2.5;ctx.stroke();
+     }
+   }
+   // animated shimmer
+   ctx.fillStyle=`rgba(255,255,255,${.04+strength*.06})`;ctx.fillRect(x,y,w,h);
+ }
+ // hole cutout visual
+ if(document.getElementById('shape').value==='hole'){
+   ctx.beginPath();ctx.arc(x+w/2,y+h/2,31,0,Math.PI*2);ctx.fillStyle='#10213a';ctx.fill();ctx.strokeStyle='#c4f4ff';ctx.lineWidth=3;ctx.stroke();
+ }
+ ctx.restore();
+ text(document.getElementById('shape').value==='hole'?'PHOTOELASTIC PLATE · HOLE':'PHOTOELASTIC PLATE',plateX,405,13,'#d6e9ff');
+ // force arrows
+ if(f>0){
+   const len=25+f*55;
+   for(const yy of [220,315]){
+     line(x-45-len,yy,x-45,yy,'#ffbf65',5);poly([[x-45,yy],[x-58,yy-9],[x-58,yy+9]],'#ffbf65','#ffbf65',1);
+     line(x+w+45+len,yy,x+w+45,yy,'#ffbf65',5);poly([[x+w+45,yy],[x+w+58,yy-9],[x+w+58,yy+9]],'#ffbf65','#ffbf65',1);
+   }
+   text('APPLIED FORCE',plateX,145,15,'#ffd18a');
+ }
+ // camera
+ rounded(camX-28,225,65,92,12,'#263b5d','#91a9ca');
+ ctx.beginPath();ctx.arc(camX+4,270,22,0,Math.PI*2);ctx.fillStyle='#09152a';ctx.fill();ctx.strokeStyle='#9edfff';ctx.lineWidth=5;ctx.stroke();
+ rounded(camX-12,212,28,14,4,'#8299b8');
+ text('CAMERA',camX+3,365,13,'#d6e9ff');
+ // baseline and labels
+ line(20,450,880,450,'#526a8e',2);
+ text('LIGHT PATH',450,493,14,'#8da8cc');
+ text('LED  →  POLARIZER  →  SPECIMEN  →  ANALYZER  →  OBSERVER',450,520,14,'#c5d8f2');
+ // stage and explanatory state
+ const n=+force.value;
+ if(n===0){tag.textContent='STAGE 1 · NO LOAD';title.textContent='What is happening?';explain.textContent='No external load is applied. In an ideal, initially unstressed and optically uniform specimen, the field is mostly dark between crossed polarizers.'}
+ else if(n<=35){tag.textContent='STAGE 2 · LOW LOAD';title.textContent='A small force is applied';explain.textContent='A low illustrative load is applied from both sides. The specimen becomes birefringent under stress, producing a small change in the transmitted light and visible fringe colours.'}
+ else if(n<=70){tag.textContent='STAGE 3 · MEDIUM LOAD';title.textContent='Stress patterns become clearer';explain.textContent='As the illustrative load increases, the optical phase difference changes. The fringe pattern becomes more pronounced, especially around the hole where stress concentration occurs.'}
+ else{tag.textContent='STAGE 4 · HIGH LOAD';title.textContent='Higher illustrative load';explain.textContent='A higher illustrative load produces a more complex fringe pattern. Real fringe order depends on material properties, thickness, wavelength and the actual stress field.'}
+ fv.textContent=n+' N';
+}
+function animate(ts){if(!running)return;if(ts-last>30){phase+=.035;draw();last=ts}requestAnimationFrame(animate)}
+force.addEventListener('input',draw);
+document.getElementById('shape').addEventListener('change',draw);
+document.getElementById('view').addEventListener('change',e=>{showRays=e.target.value==='setup'?true:true;draw()});
+play.addEventListener('click',()=>{running=!running;play.textContent=running?'❚❚ Pause animation':'▶ Play animation';if(running)requestAnimationFrame(animate)});
+document.getElementById('reset').addEventListener('click',()=>{running=false;play.textContent='▶ Play animation';force.value=0;phase=0;draw()});
+raysBtn.addEventListener('click',()=>{showRays=!showRays;raysBtn.textContent=showRays?'Hide light rays':'Show light rays';draw()});
+draw();
+</script>
+</body>
+</html>
